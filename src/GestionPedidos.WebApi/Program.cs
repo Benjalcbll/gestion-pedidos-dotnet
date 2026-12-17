@@ -59,7 +59,11 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await dbContext.Database.EnsureCreatedAsync();
+    var exists = await dbContext.Database.CanConnectAsync();
+    if (!exists)
+    {
+        await dbContext.Database.EnsureCreatedAsync();
+    }
 }
 
 // 7. Pipeline HTTP

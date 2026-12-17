@@ -1,0 +1,353 @@
+﻿@page "/pedidos"
+@rendermode InteractiveServer
+@using System.Net.Http.Json
+@using System.Text.Json
+@using GestionPedidos.Application.DTOs
+@inject IHttpClientFactory HttpClientFactory
+
+<PageTitle>Gestión de Pedidos</PageTitle>
+
+<div class="container-fluid py-3">
+    <h2 class="mb-4">Gestión de Pedidos</h2>
+
+    <div class="row g-4">
+        <!-- SECCIÓN IZQUIERDA: FORMULARIO DE CREACIÓN -->
+        <div class="col-lg-5">
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0">Nuevo Pedido</h5>
+                </div>
+                <div class="card-body">
+                    @if (!string.IsNullOrEmpty(mensajeError))
+                    {
+                        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                            <strong>Error:</strong> @mensajeError
+                            <button type="button" class="btn-close" @onclick="() => mensajeError = null"></button>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrEmpty(mensajeExito))
+                    {
+                        <div class="alert alert-success alert-dismissible fade show" role="alert">
+                            @mensajeExito
+                            <button type="button" class="btn-close" @onclick="() => mensajeExito = null"></button>
+                        </div>
+                    }
+
+                    <EditForm Model="nuevoPedido" OnValidSubmit="CrearPedidoAsync" FormName="CrearPedidoForm">
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">Nombre del Cliente</label>
+                            <InputText class="form-control" @bind-Value="nuevoPedido.Cliente" placeholder="Ej. Empresa Comercial SpA" />
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label fw-bold mb-0">Ítems del Pedido</label>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="AgregarItem">
+                                + Agregar Ítem
+                            </button>
+                        </div>
+
+                        @for (int i = 0; i < nuevoPedido.Items.Count; i++)
+                        {
+                            var index = i;
+                            var item = nuevoPedido.Items[index];
+
+                            <div class="border rounded p-2 mb-2 bg-light">
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-12">
+                                        <label class="form-label small mb-1">Producto</label>
+                                        <InputText class="form-control form-control-sm" @bind-Value="item.Producto" placeholder="Nombre del producto" />
+                                    </div>
+                                    <div class="col-4">
+                                        <label class="form-label small mb-1">Cantidad</label>
+                                        <InputNumber class="form-control form-control-sm" @bind-Value="item.Cantidad" min="1" />
+                                    </div>
+                                    <div class="col-5">
+                                        <label class="form-label small mb-1">Precio Unit.</label>
+                                        <InputNumber class="form-control form-control-sm" @bind-Value="item.PrecioUnitario" step="0.01" min="0.01" />
+                                    </div>
+                                    <div class="col-3 text-end">
+                                        @if (nuevoPedido.Items.Count > 1)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-danger w-100" @onclick="() => EliminarItem(index)" title="Eliminar ítem">
+                                                Quitar
+                                            </button>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+
+                        <div class="d-flex justify-content-between align-items-center border-top pt-3 mt-3">
+                            <span class="fs-5 fw-bold">Total Estimado:</span>
+                            <span class="fs-5 fw-bold text-primary">@TotalCalculado.ToString("C2")</span>
+                        </div>
+
+                        <div class="d-grid mt-3">
+                            <button type="submit" class="btn btn-primary" disabled="@enviando">
+                                @if (enviando)
+                                {
+                                    <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+                                    <span>Creando pedido...</span>
+                                }
+                                else
+                                {
+                                    <span>Registrar Pedido</span>
+                                }
+                            </button>
+                        </div>
+                    </EditForm>
+                </div>
+            </div>
+        </div>
+
+        <!-- SECCIÓN DERECHA: LISTADO PAGINADO -->
+        <div class="col-lg-7">
+            <div class="card shadow-sm">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Pedidos Registrados</h5>
+                    <button class="btn btn-sm btn-outline-light" @onclick="CargarPedidosAsync" disabled="@cargando">
+                        @(cargando ? "Actualizando..." : "↻ Refrescar Estado")
+                    </button>
+                </div>
+                <div class="card-body">
+                    @if (cargando && pagedPedidos is null)
+                    {
+                        <div class="text-center py-4">
+                            <div class="spinner-border text-primary" role="status"></div>
+                            <p class="mt-2 text-muted">Cargando pedidos...</p>
+                        </div>
+                    }
+                    else if (pagedPedidos is null || pagedPedidos.Items.Count == 0)
+                    {
+                        <div class="alert alert-info mb-0">
+                            No hay pedidos registrados aún. Crea el primero usando el formulario de la izquierda.
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Cliente</th>
+                                        <th>Ítems</th>
+                                        <th>Total</th>
+                                        <th>Estado</th>
+                                        <th>Fecha (UTC)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var pedido in pagedPedidos.Items)
+                                    {
+                                        <tr>
+                                            <td><code title="@pedido.Id">@pedido.Id.ToString()[..8]...</code></td>
+                                            <td class="fw-semibold">@pedido.Cliente</td>
+                                            <td>
+                                                <ul class="list-unstyled mb-0 small">
+                                                    @foreach (var item in pedido.Items)
+                                                    {
+                                                        <li>@item.Cantidad x @item.Producto (@item.Subtotal.ToString("C2"))</li>
+                                                    }
+                                                </ul>
+                                            </td>
+                                            <td class="fw-bold">@pedido.Total.ToString("C2")</td>
+                                            <td>
+                                                <span class="badge @ObtenerClaseBadge(pedido.Estado)">
+                                                    @pedido.Estado
+                                                </span>
+                                            </td>
+                                            <td class="small text-muted">@pedido.FechaCreacion.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- CONTROLES DE PAGINACIÓN -->
+                        <div class="d-flex justify-content-between align-items-center mt-3">
+                            <span class="small text-muted">
+                                Mostrando página <strong>@pagedPedidos.Page</strong> de <strong>@(pagedPedidos.TotalPages == 0 ? 1 : pagedPedidos.TotalPages)</strong>
+                                (Total: @pagedPedidos.TotalCount pedidos)
+                            </span>
+
+                            <div class="btn-group">
+                                <button class="btn btn-sm btn-outline-secondary"
+                                        disabled="@(!pagedPedidos.HasPreviousPage || cargando)"
+                                        @onclick="PaginaAnteriorAsync">
+                                    « Anterior
+                                </button>
+                                <button class="btn btn-sm btn-outline-secondary"
+                                        disabled="@(!pagedPedidos.HasNextPage || cargando)"
+                                        @onclick="PaginaSiguienteAsync">
+                                    Siguiente »
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private PedidoFormModel nuevoPedido = new();
+    private PagedResult<PedidoResponse>? pagedPedidos;
+
+    private int currentPage = 1;
+    private const int PageSize = 5;
+
+    private bool cargando;
+    private bool enviando;
+    private string? mensajeError;
+    private string? mensajeExito;
+
+    private decimal TotalCalculado => nuevoPedido.Items.Sum(i => i.Cantidad * i.PrecioUnitario);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarPedidosAsync();
+    }
+
+    private void AgregarItem()
+    {
+        nuevoPedido.Items.Add(new ItemFormModel());
+    }
+
+    private void EliminarItem(int index)
+    {
+        if (nuevoPedido.Items.Count > 1)
+        {
+            nuevoPedido.Items.RemoveAt(index);
+        }
+    }
+
+    private async Task CrearPedidoAsync()
+    {
+        enviando = true;
+        mensajeError = null;
+        mensajeExito = null;
+
+        try
+        {
+            var client = HttpClientFactory.CreateClient("PedidosApi");
+
+            var request = new CrearPedidoRequest(
+                nuevoPedido.Cliente,
+                nuevoPedido.Items.Select(i => new ItemPedidoRequest(i.Producto, i.Cantidad, i.PrecioUnitario)).ToList()
+            );
+
+            var response = await client.PostAsJsonAsync("/api/pedidos", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                mensajeExito = "Pedido creado correctamente y enviado a procesamiento asíncrono.";
+                nuevoPedido = new PedidoFormModel();
+                currentPage = 1;
+                await CargarPedidosAsync();
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                mensajeError = ExtraerMensajeError(errorContent);
+            }
+        }
+        catch (Exception ex)
+        {
+            mensajeError = $"Error de comunicación con la API: {ex.Message}";
+        }
+        finally
+        {
+            enviando = false;
+        }
+    }
+
+    private async Task CargarPedidosAsync()
+    {
+        cargando = true;
+        try
+        {
+            var client = HttpClientFactory.CreateClient("PedidosApi");
+            pagedPedidos = await client.GetFromJsonAsync<PagedResult<PedidoResponse>>(
+                $"/api/pedidos?page={currentPage}&pageSize={PageSize}");
+        }
+        catch (Exception ex)
+        {
+            mensajeError = $"No se pudo cargar el listado de pedidos: {ex.Message}";
+        }
+        finally
+        {
+            cargando = false;
+        }
+    }
+
+    private async Task PaginaAnteriorAsync()
+    {
+        if (currentPage > 1)
+        {
+            currentPage--;
+            await CargarPedidosAsync();
+        }
+    }
+
+    private async Task PaginaSiguienteAsync()
+    {
+        if (pagedPedidos?.HasNextPage == true)
+        {
+            currentPage++;
+            await CargarPedidosAsync();
+        }
+    }
+
+    private static string ObtenerClaseBadge(string estado) => estado switch
+    {
+        "Confirmado" => "bg-success",
+        "Pendiente" => "bg-warning text-dark",
+        "Cancelado" => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private static string ExtraerMensajeError(string jsonError)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonError);
+            if (doc.RootElement.TryGetProperty("errors", out var errorsProp))
+            {
+                var mensajes = new List<string>();
+                foreach (var prop in errorsProp.EnumerateObject())
+                {
+                    foreach (var err in prop.Value.EnumerateArray())
+                    {
+                        mensajes.Add(err.GetString() ?? string.Empty);
+                    }
+                }
+                if (mensajes.Count > 0)
+                    return string.Join(" | ", mensajes);
+            }
+
+            if (doc.RootElement.TryGetProperty("detail", out var detailProp))
+                return detailProp.GetString() ?? "Error de validación.";
+        }
+        catch
+        {
+            // Fallback si la respuesta no es ProblemDetails
+        }
+        return "Verifique los datos ingresados e intente nuevamente.";
+    }
+
+    private class PedidoFormModel
+    {
+        public string Cliente { get; set; } = string.Empty;
+        public List<ItemFormModel> Items { get; set; } = [new ItemFormModel()];
+    }
+
+    private class ItemFormModel
+    {
+        public string Producto { get; set; } = string.Empty;
+        public int Cantidad { get; set; } = 1;
+        public decimal PrecioUnitario { get; set; } = 1000m;
+    }
+}
